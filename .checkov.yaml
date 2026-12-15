@@ -1,0 +1,7 @@
+framework:
+  - terraform
+quiet: true
+compact: true
+# Add approved exceptions here, with a reason, instead of weakening the checks.
+# Inline `checkov:skip` comments in the modules already cover the sandbox exceptions.
+skip-check: []

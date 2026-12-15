@@ -1,9 +1,24 @@
-# DRIFT-GUARD: Self-Healing CI-CD Pipeline
+# DRIFT-GUARD baseline (Terraform)
 
-A strict "Code-as-Law" GitOps pipeline and automated remediation engine. Designed to eliminate unauthorized cloud infrastructure drift (ClickOps) through automated state scanning, multi-framework security gates, and deterministic state synchronization.
+A sandbox VPC (module) holding three resources, each in its own module: an S3
+bucket, a security group and an EC2 instance. Every value the remediation script may
+change lives in `terraform.tfvars.json`.
 
-## Key Features
-* **Automated Drift Detection & Code Generation**: Parses live Terraform state files via a custom Python engine (`drift_guard.py`) to catch manual environment changes and dynamically generate corresponding Terraform configuration updates.
-* **Multi-Layer Security Scanning**: Integrates `TFLint`, `Tfsec`, and `Checkov` into GitHub Actions to enforce rigorous compliance before changes reach production.
-* **Automated GitOps Remediation**: Dynamically generates and opens pull requests using the GitHub CLI (`gh`) when drift is identified.
-* **Strict "Code-as-Law" Enforcement**: Enforces absolute adherence to declarative baseline state upon pull request closure, systematically purging unvetted manual hotfixes.
+## First run
+1. The state bucket `driftguard-tfstate-bucket` (eu-north-1, versioning on) must
+   already exist. All backend settings are in `backend.hcl`.
+2. In `terraform.tfvars.json`, replace the SSH CIDR with your own IP as
+   `x.x.x.x/32`, and check that `bucket_name` is globally unique.
+3. Run (the tfvars.json file is loaded automatically):
+       terraform init -backend-config=backend.hcl
+       terraform fmt -check -recursive
+       terraform validate
+       terraform plan
+       terraform apply
+4. Run `terraform plan` again. It must say "No changes". Then commit and tag it:
+   `git tag baseline-v1`.
+
+## Policy checks (same ones the pipeline will run)
+    tflint --recursive
+    trivy config .
+    checkov -d .
