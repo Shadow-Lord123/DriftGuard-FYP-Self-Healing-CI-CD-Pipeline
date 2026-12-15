@@ -1,0 +1,121 @@
+name: Deploy infrastructure
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: terraform-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  TF_DIR: "."
+  TF_VERSION: "1.10.5"
+  AWS_REGION: "eu-north-1"
+
+jobs:
+  terraform-validate:
+    name: Terraform fmt and validate
+    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+      - name: Terraform fmt
+        run: terraform fmt -check -recursive
+        working-directory: ${{ env.TF_DIR }}
+      - name: Terraform init (no backend)
+        run: terraform init -backend=false -input=false
+        working-directory: ${{ env.TF_DIR }}
+      - name: Terraform validate
+        run: terraform validate
+        working-directory: ${{ env.TF_DIR }}
+
+  tflint:
+    name: TFLint
+    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: terraform-linters/setup-tflint@v4
+        with:
+          tflint_version: v0.54.0
+      - name: Run TFLint
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          tflint --init --config "$GITHUB_WORKSPACE/.tflint.hcl"
+          tflint --chdir "$TF_DIR" --recursive --config "$GITHUB_WORKSPACE/.tflint.hcl"
+
+  trivy:
+    name: Trivy
+    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Trivy misconfiguration scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: config
+          scan-ref: ${{ env.TF_DIR }}
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+
+  checkov:
+    name: Checkov
+    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkov scan
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          directory: ${{ env.TF_DIR }}
+          config_file: .checkov.yaml
+
+  plan:
+    name: Terraform plan
+    needs: [terraform-validate, tflint, trivy, checkov]
+    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Terraform init
+        run: terraform init -backend-config=backend.hcl -input=false
+        working-directory: ${{ env.TF_DIR }}
+      - name: Terraform plan
+        run: terraform plan -input=false -lock-timeout=60s
+        working-directory: ${{ env.TF_DIR }}
+
+  apply:
+    name: Terraform apply
+    needs: plan
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    environment: sandbox
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Terraform init
+        run: terraform init -backend-config=backend.hcl -input=false
+        working-directory: ${{ env.TF_DIR }}
+      - name: Terraform apply
+        run: terraform apply -auto-approve -input=false -lock-timeout=60s
+        working-directory: ${{ env.TF_DIR }}
