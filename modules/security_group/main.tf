@@ -1,4 +1,5 @@
 resource "aws_security_group" "this" {
+  # checkov:skip=CKV2_AWS_5: attached to the EC2 instance in the root module
   name        = var.name
   description = var.description
   vpc_id      = var.vpc_id
