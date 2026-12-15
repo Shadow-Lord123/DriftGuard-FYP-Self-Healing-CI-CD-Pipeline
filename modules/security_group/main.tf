@@ -20,6 +20,8 @@ resource "aws_vpc_security_group_ingress_rule" "this" {
 }
 
 # Outbound HTTPS only (package downloads and AWS APIs).
+# Egress is limited to TCP 443 (package repos, SSM, AWS APIs); the destination cannot be a fixed CIDR.
+#trivy:ignore:AWS-0104
 resource "aws_vpc_security_group_egress_rule" "https" {
   security_group_id = aws_security_group.this.id
   from_port         = 443

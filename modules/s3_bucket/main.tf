@@ -24,6 +24,8 @@ resource "aws_s3_bucket_versioning" "this" {
   }
 }
 
+# SSE-S3 (AES256) is sufficient for the sandbox; a customer-managed KMS key adds cost and is out of scope.
+#trivy:ignore:AWS-0132
 resource "aws_s3_bucket_server_side_encryption_configuration" "this" {
   bucket = aws_s3_bucket.this.id
 
