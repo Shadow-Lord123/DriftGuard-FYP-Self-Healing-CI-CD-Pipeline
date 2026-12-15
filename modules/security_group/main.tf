@@ -4,8 +4,7 @@ resource "aws_security_group" "this" {
   description = var.description
   vpc_id      = var.vpc_id
 
-  # Rules are managed as separate resources below so each one can be
-  # detected and patched individually.
+  egress = []
 }
 
 resource "aws_vpc_security_group_ingress_rule" "this" {
@@ -17,14 +16,4 @@ resource "aws_vpc_security_group_ingress_rule" "this" {
   ip_protocol       = each.value.protocol
   cidr_ipv4         = each.value.cidr_ipv4
   description       = each.value.description
-}
-
-# Outbound HTTPS only (package downloads and AWS APIs).
-resource "aws_vpc_security_group_egress_rule" "https" {
-  security_group_id = aws_security_group.this.id
-  from_port         = 443
-  to_port           = 443
-  ip_protocol       = "tcp"
-  cidr_ipv4         = "0.0.0.0/0"
-  description       = "Outbound HTTPS"
 }
