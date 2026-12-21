@@ -1,7 +1,7 @@
 variable "region" {
   description = "AWS region for the sandbox."
   type        = string
-  default     = "eu-north-1"
+  default     = "eu-west-2"
 }
 
 variable "project" {
@@ -20,7 +20,7 @@ variable "environment" {
 variable "availability_zone" {
   description = "Availability zone for the subnet and instance."
   type        = string
-  default     = "eu-north-1a"
+  default     = "eu-west-2a"
 }
 
 variable "vpc_cidr" {
@@ -67,7 +67,7 @@ variable "ingress_rules" {
 
 # ---- EC2 instance ----------------------------------------------------------
 variable "instance_type" {
-  description = "EC2 instance type (t3.micro is Free Tier eligible in eu-north-1)."
+  description = "EC2 instance type (t3.micro is Free Tier eligible in eu-west-2)."
   type        = string
   default     = "t3.micro"
 }
