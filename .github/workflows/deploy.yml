@@ -6,6 +6,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      destroy:
+        description: Destroy the Terraform infrastructure
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: terraform-${{ github.ref }}
@@ -101,7 +107,7 @@ jobs:
   apply:
     name: Terraform apply
     needs: plan
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: inputs.destroy != true && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch')
     runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
     environment: sandbox
     steps:
@@ -119,4 +125,27 @@ jobs:
         working-directory: ${{ env.TF_DIR }}
       - name: Terraform apply
         run: terraform apply -auto-approve -input=false -lock-timeout=60s
+        working-directory: ${{ env.TF_DIR }}
+
+  destroy:
+    name: Terraform destroy
+    needs: plan
+    if: github.event_name == 'workflow_dispatch' && inputs.destroy == true
+    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    environment: sandbox
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Terraform init
+        run: terraform init -backend-config=backend.hcl -input=false
+        working-directory: ${{ env.TF_DIR }}
+      - name: Terraform destroy
+        run: terraform destroy -auto-approve -input=false -lock-timeout=60s
         working-directory: ${{ env.TF_DIR }}
