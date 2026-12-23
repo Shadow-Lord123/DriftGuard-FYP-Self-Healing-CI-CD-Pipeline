@@ -4,16 +4,16 @@ resource "aws_security_group" "this" {
   description = var.description
   vpc_id      = var.vpc_id
 
+  dynamic "ingress" {
+    for_each = var.ingress_rules
+    content {
+      description = ingress.value.description
+      from_port   = ingress.value.port
+      to_port     = ingress.value.port
+      protocol    = ingress.value.protocol
+      cidr_blocks = [ingress.value.cidr_ipv4]
+    }
+  }
+
   egress = []
-}
-
-resource "aws_vpc_security_group_ingress_rule" "this" {
-  for_each = var.ingress_rules
-
-  security_group_id = aws_security_group.this.id
-  from_port         = each.value.port
-  to_port           = each.value.port
-  ip_protocol       = each.value.protocol
-  cidr_ipv4         = each.value.cidr_ipv4
-  description       = each.value.description
 }
