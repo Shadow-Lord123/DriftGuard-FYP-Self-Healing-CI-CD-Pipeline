@@ -2,3 +2,8 @@
 *.tfstate
 *.tfstate.*
 crash.log
+*.tfplan
+plan.json
+drift_sections.json
+tfplan
+
