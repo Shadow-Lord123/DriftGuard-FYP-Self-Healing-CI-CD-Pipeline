@@ -46,6 +46,21 @@ def diff(before, after, path=""):
     return [(path, before, after)]
 
 
+COMPUTED = {"public_ip", "public_dns", "private_ip", "private_dns"}
+
+
+def base(path):
+    return re.sub(r"\[[+-]\]$", "", path)
+
+
+def relevant(observed, required, cls):
+    """Observed changes that Terraform would actually undo (ignores refresh noise inside a real drift)."""
+    if cls != "drift":
+        return []
+    wanted = {base(c["path"]) for c in required} - COMPUTED
+    return [c for c in observed if base(c["path"]) in wanted]
+
+
 def resource_changes(entries):
     result = {}
     for e in entries or []:
@@ -87,6 +102,14 @@ def analyse(plan, module=None):
             cls = "pending"          # code changed, not applied yet (not drift)
         else:
             cls = "observed_only"    # seen on refresh, Terraform takes no action (provider noise etc.)
+        observed = [
+            {"path": p, "state_value": b, "actual_value": a}
+            for p, b, a in (d["diffs"] if d else [])
+        ]
+        required = [
+            {"path": p, "actual_value": b, "desired_value": a}
+            for p, b, a in (f["diffs"] if f else [])
+        ]
         findings.append({
             "address": address,
             "head": head_of(address),
@@ -95,14 +118,9 @@ def analyse(plan, module=None):
             "resource_type": (d or f)["type"],
             "drifted_outside_terraform": d is not None,
             "terraform_actions": f["actions"] if f else [],
-            "observed_changes": [
-                {"path": p, "state_value": b, "actual_value": a}
-                for p, b, a in (d["diffs"] if d else [])
-            ],
-            "required_changes": [
-                {"path": p, "actual_value": b, "desired_value": a}
-                for p, b, a in (f["diffs"] if f else [])
-            ],
+            "observed_changes": observed,
+            "relevant_changes": relevant(observed, required, cls),
+            "required_changes": required,
         })
     by_head = {h: {"drift": 0, "pending": 0, "observed_only": 0} for h in HEADS + ("other",)}
     for x in findings:

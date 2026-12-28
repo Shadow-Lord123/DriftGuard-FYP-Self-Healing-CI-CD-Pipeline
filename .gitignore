@@ -7,3 +7,7 @@ plan.json
 drift_sections.json
 tfplan
 
+findings*.json
+patch*.json
+out.json
+out.md

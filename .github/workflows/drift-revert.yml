@@ -1,14 +1,14 @@
-name: Revert rejected drift
+name: Drift revert
 
+# Closing a drift PR WITHOUT merging means "revert": re-apply main so AWS goes back
+# to exactly what the committed Terraform code says.
 on:
   pull_request:
-    branches: [main]
     types: [closed]
 
 permissions:
   contents: read
 
-# Serialize with the other Terraform workflows that operate on main/state.
 concurrency:
   group: terraform-refs/heads/main
   cancel-in-progress: false
@@ -19,16 +19,14 @@ env:
 
 jobs:
   revert:
-    # Only close an explicitly labeled drift-guard PR without merging.
     if: >-
       github.event.pull_request.merged == false &&
-      startsWith(github.event.pull_request.head.ref, 'drift/') &&
-      contains(github.event.pull_request.labels.*.name, 'drift-guard')
+      startsWith(github.event.pull_request.head.ref, 'drift/')
     runs-on: ubuntu-latest
     environment: sandbox
     steps:
-      - name: Check out the unchanged target branch
-        uses: actions/checkout@v4
+      # main, NOT the PR branch (the PR branch holds the patched tfvars we are rejecting)
+      - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.base.ref }}
 
@@ -43,11 +41,28 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ env.AWS_REGION }}
 
-      - name: Initialize Terraform
-        run: terraform init -backend-config=backend.hcl -input=false
+      - run: terraform init -backend-config=backend.hcl -input=false
 
-      - name: Plan restoration from main
-        run: terraform plan -input=false -lock-timeout=60s -out=tfplan
+      # Branch is drift/<head>-<fingerprint>-<time>. Only that head's module is reverted,
+      # so closing an S3 PR cannot silently revert a security group change still under review.
+      - name: Work out which module to revert
+        id: target
+        run: |
+          rest="${{ github.event.pull_request.head.ref }}"
+          rest="${rest#drift/}"
+          head="${rest%%-*}"
+          case "$head" in
+            security_group|s3_bucket|ec2_instance) echo "module=module.$head" >> "$GITHUB_OUTPUT" ;;
+            *) echo "unknown head '$head'" >&2; exit 1 ;;
+          esac
 
-      - name: Apply restoration automatically
-        run: terraform apply -auto-approve -input=false -lock-timeout=60s tfplan
+      - name: Apply main for that module (removes the manual change)
+        run: terraform apply -target=${{ steps.target.outputs.module }} -auto-approve -input=false -lock-timeout=120s
+
+      - name: Confirm no drift remains
+        run: |
+          set +e
+          terraform plan -target=${{ steps.target.outputs.module }} -detailed-exitcode -input=false -lock-timeout=60s
+          code=$?
+          echo "### Revert result: plan exit code $code (0 = back to code)" >> "$GITHUB_STEP_SUMMARY"
+          [ "$code" -eq 0 ]

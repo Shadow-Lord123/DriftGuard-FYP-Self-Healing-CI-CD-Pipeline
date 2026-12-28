@@ -1,0 +1,107 @@
+name: Drift remediate (all 3 resources)
+
+on:
+  workflow_dispatch:
+  # schedule:                    # enable only after the manual tests pass
+  #   - cron: "*/30 * * * *"
+
+# Branches and PRs need write access. Pushes made with the PAT (see README step 2)
+# also trigger deploy.yml's checks on the PR; pushes made with GITHUB_TOKEN do not.
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: terraform-refs/heads/main
+  cancel-in-progress: false
+
+env:
+  TF_VERSION: "1.15.8"
+  AWS_REGION: "eu-west-2"
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.DRIFTGUARD_PAT || github.token }}
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Terraform init
+        run: terraform init -backend-config=backend.hcl -input=false
+
+      - name: Plan (exit 0 = no drift, 2 = drift, 1 = error)
+        id: plan
+        run: |
+          set +e
+          terraform plan -detailed-exitcode -input=false -lock-timeout=60s -out=tfplan
+          code=$?
+          echo "exitcode=$code" >> "$GITHUB_OUTPUT"
+          [ "$code" -eq 1 ] && exit 1
+          exit 0
+
+      - name: Detect and open a keep-or-revert PR for each head with drift
+        if: steps.plan.outputs.exitcode == '2'
+        env:
+          GH_TOKEN: ${{ secrets.DRIFTGUARD_PAT || github.token }}
+        run: |
+          terraform show -json tfplan > plan.json
+          base=$(git rev-parse HEAD)
+          for head in security_group s3_bucket ec2_instance; do
+            echo "::group::$head"
+            # every head starts from the same clean copy of main
+            git checkout -q -f "$base"
+            set +e
+            python3 remediation/detect_drift.py plan.json --module "module.$head" -o "findings-$head.json"
+            code=$?
+            set -e
+            if [ "$code" -eq 1 ]; then echo "detect failed for $head"; exit 1; fi
+            if [ "$code" -ne 2 ]; then echo "$head: no drift"; echo "::endgroup::"; continue; fi
+
+            set +e
+            python3 remediation/generate_patch.py "findings-$head.json" terraform.tfvars.json --head "$head" --write -o "patch-$head.json"
+            code=$?
+            set -e
+            # 0 nothing to patch, 2 patch made, 3 some drift unpatchable: all normal
+            if [ "$code" -ne 0 ] && [ "$code" -ne 2 ] && [ "$code" -ne 3 ]; then echo "patch failed for $head"; exit 1; fi
+
+            if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+              python3 remediation/open_pr.py "findings-$head.json" "patch-$head.json" --head "$head"
+            fi
+            echo "::endgroup::"
+          done
+          git checkout -q -f "$base"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Drift check"
+            echo "Plan exit code: \`${{ steps.plan.outputs.exitcode }}\` (0 clean, 2 drift)"
+            for f in findings-*.json; do
+              [ -f "$f" ] && { echo "**$f**"; echo '```json'; cat "$f"; echo '```'; }
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: drift-report
+          path: |
+            plan.json
+            findings-*.json
+            patch-*.json
+          if-no-files-found: ignore
+          retention-days: 14
