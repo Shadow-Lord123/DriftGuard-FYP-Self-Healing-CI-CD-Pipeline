@@ -1,0 +1,74 @@
+name: Drift detection (all 3 resources)
+
+# Detection only. This workflow never patches code, opens a PR or applies anything.
+on:
+  workflow_dispatch:
+  # schedule:                    # uncomment once you trust the manual runs
+  #   - cron: "*/30 * * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terraform-refs/heads/main
+  cancel-in-progress: false
+
+env:
+  TF_VERSION: "1.15.8"
+  AWS_REGION: "eu-west-2"
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - run: terraform init -backend-config=backend.hcl -input=false
+
+      - name: Plan (0 = clean, 2 = drift or pending change, 1 = error)
+        id: plan
+        run: |
+          set +e
+          terraform plan -detailed-exitcode -input=false -lock-timeout=60s -out=tfplan
+          code=$?
+          echo "exitcode=$code" >> "$GITHUB_OUTPUT"
+          [ "$code" -eq 1 ] && exit 1
+          exit 0
+
+      - name: Detect drift
+        if: steps.plan.outputs.exitcode == '2'
+        run: |
+          terraform show -json tfplan > plan.json
+          set +e
+          python3 remediation/detect_drift.py plan.json -o findings.json --markdown summary.md
+          code=$?
+          [ "$code" -eq 1 ] && exit 1
+          exit 0
+
+      - name: Summary
+        if: always()
+        run: |
+          echo "### Drift detection" >> "$GITHUB_STEP_SUMMARY"
+          if [ -f summary.md ]; then cat summary.md >> "$GITHUB_STEP_SUMMARY"
+          else echo "Plan exit code ${{ steps.plan.outputs.exitcode }}: no drift detected." >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: drift-detection
+          path: |
+            plan.json
+            findings.json
+          if-no-files-found: ignore
+          retention-days: 14
