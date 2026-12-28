@@ -28,3 +28,18 @@ When moving state from the previous backend, run
     tflint --recursive
     trivy config .
     checkov -d .
+
+## Drift PR decisions
+The drift remediation PR proposes changes to `terraform.tfvars.json` to adopt
+supported manual AWS changes. Merge it to keep those changes. Closing it without
+merging runs `.github/workflows/drift-revert.yml`, which checks out the PR's target
+branch (normally `main`), plans against that unchanged Terraform configuration,
+and automatically applies the plan to restore AWS to match it. This does not edit
+the closed PR branch or change the code on `main`.
+
+The revert workflow only runs for a closed, unmerged PR targeting `main` whose
+source branch starts with `drift/` and which has the `drift-guard` label. It uses
+the `sandbox` GitHub environment and requires the `AWS_ACCESS_KEY_ID` and
+`AWS_SECRET_ACCESS_KEY` repository or environment secrets to be configured. Because
+the apply is automatic, closing a matching PR can change or destroy AWS resources
+to match `main`; inspect the workflow run and plan when investigating a rejection.
