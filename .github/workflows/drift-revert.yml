@@ -1,0 +1,53 @@
+name: Revert rejected drift
+
+on:
+  pull_request:
+    branches: [main]
+    types: [closed]
+
+permissions:
+  contents: read
+
+# Serialize with the other Terraform workflows that operate on main/state.
+concurrency:
+  group: terraform-refs/heads/main
+  cancel-in-progress: false
+
+env:
+  TF_VERSION: "1.15.8"
+  AWS_REGION: "eu-west-2"
+
+jobs:
+  revert:
+    # Only close an explicitly labeled drift-guard PR without merging.
+    if: >-
+      github.event.pull_request.merged == false &&
+      startsWith(github.event.pull_request.head.ref, 'drift/') &&
+      contains(github.event.pull_request.labels.*.name, 'drift-guard')
+    runs-on: ubuntu-latest
+    environment: sandbox
+    steps:
+      - name: Check out the unchanged target branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.ref }}
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Initialize Terraform
+        run: terraform init -backend-config=backend.hcl -input=false
+
+      - name: Plan restoration from main
+        run: terraform plan -input=false -lock-timeout=60s -out=tfplan
+
+      - name: Apply restoration automatically
+        run: terraform apply -auto-approve -input=false -lock-timeout=60s tfplan
