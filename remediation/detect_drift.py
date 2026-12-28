@@ -79,10 +79,19 @@ def analyse(plan, module=None):
             continue  # another head's resource
         d = drift.get(address)
         f = fixes.get(address)
+        outside = d is not None
+        actionable = bool(f and f["diffs"])
+        if outside and actionable:
+            cls = "drift"            # changed outside Terraform AND Terraform would fix it
+        elif actionable:
+            cls = "pending"          # code changed, not applied yet (not drift)
+        else:
+            cls = "observed_only"    # seen on refresh, Terraform takes no action (provider noise etc.)
         findings.append({
             "address": address,
             "head": head_of(address),
-            "actionable": bool(f and f["diffs"]),
+            "classification": cls,
+            "actionable": actionable,
             "resource_type": (d or f)["type"],
             "drifted_outside_terraform": d is not None,
             "terraform_actions": f["actions"] if f else [],
@@ -95,37 +104,41 @@ def analyse(plan, module=None):
                 for p, b, a in (f["diffs"] if f else [])
             ],
         })
-    by_head = {h: {"findings": 0, "outside_terraform": 0, "actionable": 0} for h in HEADS + ("other",)}
+    by_head = {h: {"drift": 0, "pending": 0, "observed_only": 0} for h in HEADS + ("other",)}
     for x in findings:
-        b = by_head[x["head"]]
-        b["findings"] += 1
-        b["outside_terraform"] += x["drifted_outside_terraform"]
-        b["actionable"] += x["actionable"]
+        by_head[x["head"]][x["classification"]] += 1
+    real = [x for x in findings if x["classification"] == "drift"]
     return {
         "by_head": by_head,
         "detected_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "terraform_version": plan.get("terraform_version"),
-        "drift_detected": bool(findings),
+        "drift_detected": bool(real),
         "resource_count": len(findings),
+        "drift_count": len(real),
         "findings": findings,
     }
 
 
 def markdown(report):
-    out = ["| Resource | Changed outside Terraform | Terraform would fix |", "|---|---|---|"]
+    out = ["| Resource | Drift (Terraform would fix) | Pending code change | Observed only (no action) |", "|---|---|---|---|"]
     for h, b in report["by_head"].items():
-        if h == "other" and not b["findings"]:
+        if h == "other" and not any(b.values()):
             continue
-        out.append(f"| {h} | {b['outside_terraform']} | {b['actionable']} |")
+        out.append(f"| {h} | {b['drift']} | {b['pending']} | {b['observed_only']} |")
     out.append("")
-    for x in report["findings"]:
-        tag = "DRIFT" if x["drifted_outside_terraform"] else "pending code change"
-        out.append(f"**{x['head']}** `{x['address']}` ({tag})")
+    label = {"drift": "DRIFT", "pending": "pending code change", "observed_only": "observed only, Terraform takes no action"}
+    shown = [x for x in report["findings"] if x["classification"] != "observed_only"]
+    for x in shown:
+        out.append(f"**{x['head']}** `{x['address']}` ({label[x['classification']]})")
         for c in x["observed_changes"]:
-            out.append(f"- `{c['path']}`: `{json.dumps(c['state_value'])}` -> `{json.dumps(c['actual_value'])}`")
+            if x["classification"] == "drift" or x["classification"] == "pending":
+                out.append(f"- `{c['path']}`: `{json.dumps(c['state_value'])}` -> `{json.dumps(c['actual_value'])}`")
         out.append("")
-    if not report["findings"]:
+    noise = len(report["findings"]) - len(shown)
+    if not report["drift_detected"]:
         out.append("No drift detected.")
+    if noise:
+        out.append(f"({noise} observed-only item(s) hidden; see findings.json.)")
     return "\n".join(out) + f"\n\ndetected_at: {report['detected_at']}\n"
 
 
