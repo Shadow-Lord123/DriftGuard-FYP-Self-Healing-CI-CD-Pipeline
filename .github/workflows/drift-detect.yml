@@ -3,8 +3,8 @@ name: Drift detection (all 3 resources)
 # Detection only. This workflow never patches code, opens a PR or applies anything.
 on:
   workflow_dispatch:
-  schedule:                    # uncomment once you trust the manual runs
-      - cron: "*/30 * * * *"         
+  #schedule:                    # uncomment once you trust the manual runs
+   #   - cron: "*/30 * * * *"         
 
 permissions:
   contents: read
